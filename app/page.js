@@ -1,15 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { batasWaktu } from '@/lib/batas-waktu'
 import Ringkasan from './ringkasan'
 
 const input = 'w-full rounded-xl border border-[#c9d3e3] bg-white p-3'
 const tombol = 'w-full rounded-full bg-[#1b3f8f] p-3 text-sm font-medium text-white disabled:opacity-50'
 
 export default function Home() {
-  const router = useRouter()
   const [data, setData] = useState(null)
   const [namaRuang, setNamaRuang] = useState('')
   const [kode, setKode] = useState('')
@@ -17,19 +16,37 @@ export default function Home() {
   const [loading, setLoading] = useState(false)
 
   const muat = useCallback(async () => {
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return router.replace('/login')
+    try {
+      const supabase = createClient()
 
-    const { data: anggota, error } = await supabase.from('profiles').select('*')
-    if (error) return setPesan(error.message)
-    const { data: rumah } = await supabase.from('households').select('*').maybeSingle()
+      const { data: { session }, error: sesiError } = await batasWaktu(supabase.auth.getSession())
+      if (sesiError) throw sesiError
+      if (!session) return window.location.replace('/login')
 
-    setData({ saya: anggota.find((p) => p.id === user.id), anggota, rumah })
-  }, [router])
+      const { data: { user }, error: userError } = await batasWaktu(supabase.auth.getUser())
+      // Hanya sesi yang ditolak server yang dilempar ke login. Gangguan jaringan ditampilkan.
+      if (userError?.name === 'AuthSessionMissingError' || [401, 403].includes(userError?.status)) {
+        await supabase.auth.signOut({ scope: 'local' })
+        return window.location.replace('/login')
+      }
+      if (userError) throw userError
+
+      const [profil, ruang] = await batasWaktu(Promise.all([
+        supabase.from('profiles').select('*'),
+        supabase.from('households').select('*').maybeSingle(),
+      ]))
+      if (profil.error) throw profil.error
+      if (ruang.error) throw ruang.error
+
+      setData({ saya: profil.data.find((p) => p.id === user.id), anggota: profil.data, rumah: ruang.data })
+    } catch (err) {
+      setPesan(err?.message || 'Gagal memuat data.')
+    }
+  }, [])
 
   useEffect(() => {
-    muat()
+    const id = setTimeout(muat, 0)
+    return () => clearTimeout(id)
   }, [muat])
 
   async function jalankan(e, fungsi, isi) {
@@ -37,18 +54,35 @@ export default function Home() {
     if (loading) return
     setPesan('')
     setLoading(true)
-    const { error } = await createClient().rpc(fungsi, isi)
-    if (error) setPesan(error.message)
-    else await muat()
-    setLoading(false)
+    try {
+      const { error } = await batasWaktu(createClient().rpc(fungsi, isi))
+      if (error) setPesan(error.message)
+      else await muat()
+    } catch (err) {
+      setPesan(err.message)
+    } finally {
+      setLoading(false)
+    }
   }
 
   async function keluar() {
     await createClient().auth.signOut()
-    router.replace('/login')
+    window.location.replace('/login')
   }
 
-  if (!data) return <p className="p-6 text-gray-500">{pesan || 'Memuat...'}</p>
+  if (!data) {
+    return (
+      <div className="space-y-3 p-6 text-gray-500">
+        <p>{pesan || 'Memuat...'}</p>
+        {pesan && (
+          <>
+            <button type="button" onClick={() => window.location.reload()} className={tombol}>Coba lagi</button>
+            <a href="/login" className="block text-center text-sm text-[#1b3f8f]">Ke halaman masuk</a>
+          </>
+        )}
+      </div>
+    )
+  }
 
   const { saya, anggota, rumah } = data
 

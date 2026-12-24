@@ -1,13 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { batasWaktu } from '@/lib/batas-waktu'
 
 const input = 'w-full bg-transparent px-4 py-4 text-[#1d1d1f] outline-none placeholder:text-gray-400 focus:bg-blue-50'
 
 export default function Login() {
-  const router = useRouter()
   const [daftar, setDaftar] = useState(false)
   const [nama, setNama] = useState('')
   const [email, setEmail] = useState('')
@@ -23,13 +22,25 @@ export default function Login() {
 
     try {
       const supabase = createClient()
-      const { data, error } = daftar
-        ? await supabase.auth.signUp({ email, password, options: { data: { nama } } })
-        : await supabase.auth.signInWithPassword({ email, password })
+      const { data, error } = await batasWaktu(
+        daftar
+          ? supabase.auth.signUp({ email, password, options: { data: { nama } } })
+          : supabase.auth.signInWithPassword({ email, password })
+      )
 
       if (error) return setPesan(error.message)
       if (!data.session) return setPesan('Cek email lo buat konfirmasi, baru masuk.')
-      router.push('/')
+
+      // Pastikan sesi benar-benar tersimpan di browser ini sebelum pindah halaman.
+      const { data: cek } = await batasWaktu(supabase.auth.getSession())
+      if (!cek.session) {
+        return setPesan('Sesi nggak tersimpan. Aktifkan cookie, atau buka di Chrome/Safari (bukan browser dalam aplikasi).')
+      }
+
+      // Muat ulang penuh: tidak memakai state halaman lama yang disimpan router.
+      window.location.replace('/')
+    } catch (err) {
+      setPesan(err?.message || 'Gagal masuk.')
     } finally {
       setLoading(false)
     }
